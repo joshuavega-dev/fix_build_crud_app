@@ -1,11 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.ComponentModel;
-using System.Data;
-using System.Drawing;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+using System.IO;
 using System.Windows.Forms;
 using Microsoft.Data.SqlClient;
 
@@ -15,13 +10,20 @@ namespace Week3_Prototype
     {
         private readonly StudentRepository repo = new StudentRepository();
 
-        public Form1()
+        public Form1() : this("")
+        {
+        }
+
+        public Form1(string userName)
         {
             InitializeComponent();
+
+            this.Text = "Student Records - " + userName + " (v" + Application.ProductVersion + ")";
 
             this.Load += Form1_Load;
             btnAdd.Click += btnAdd_Click;
             btnRemove.Click += btnRemove_Click;
+            btnExport.Click += btnExport_Click;
         }
 
         private void Form1_Load(object sender, EventArgs e)
@@ -31,6 +33,12 @@ namespace Week3_Prototype
             cboPurpose.Items.Add("BSCS");
             cboPurpose.DropDownStyle = ComboBoxStyle.DropDownList;
 
+            string lastCourse = SettingsStore.LoadLastCourse();
+            if (!string.IsNullOrEmpty(lastCourse))
+            {
+                cboPurpose.SelectedItem = lastCourse;
+            }
+
             try
             {
                 RefreshList();
@@ -38,6 +46,7 @@ namespace Week3_Prototype
             }
             catch (SqlException)
             {
+                AppLog.Write("ERROR", "Database error on Form1_Load.");
                 lblStatus.Text = "Cannot reach the database.";
                 MessageBox.Show("Could not connect to the database. Please check that it is running.",
                     "Database problem", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -68,6 +77,7 @@ namespace Week3_Prototype
             try
             {
                 repo.Add(txtResident.Text, course, year);
+                SettingsStore.SaveLastCourse(course);
                 txtResident.Clear();
                 txtYear.Clear();
                 txtResident.Focus();
@@ -76,6 +86,7 @@ namespace Week3_Prototype
             }
             catch (SqlException)
             {
+                AppLog.Write("ERROR", "Database error when adding student.");
                 MessageBox.Show("Could not save. Please check the database and try again.",
                     "Database problem", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
@@ -112,8 +123,59 @@ namespace Week3_Prototype
             }
             catch (SqlException)
             {
+                AppLog.Write("ERROR", "Database error when deleting student.");
                 MessageBox.Show("Could not delete. Please check the database and try again.",
                     "Database problem", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private static string CsvField(string text)
+        {
+            if (text == null) text = "";
+            return "\"" + text.Replace("\"", "\"\"") + "\"";
+        }
+
+        private void btnExport_Click(object sender, EventArgs e)
+        {
+            using (var dialog = new SaveFileDialog())
+            {
+                dialog.Filter = "CSV file (*.csv)|*.csv";
+                dialog.FileName = "students_" + DateTime.Now.ToString("yyyyMMdd") + ".csv";
+
+                if (dialog.ShowDialog() != DialogResult.OK) return;
+
+                try
+                {
+                    var lines = new List<string>();
+                    lines.Add("StudentId,FullName,Course,YearLevel");
+
+                    foreach (Student s in repo.GetAll())
+                    {
+                        lines.Add(s.StudentId + "," + CsvField(s.FullName) + "," +
+                                  CsvField(s.Course) + "," + s.YearLevel);
+                    }
+
+                    File.WriteAllLines(dialog.FileName, lines);
+                    lblStatus.Text = "Report saved.";
+                }
+                catch (IOException)
+                {
+                    AppLog.Write("ERROR", "IO error during CSV export.");
+                    MessageBox.Show("Could not save the file. Is it open in another program?",
+                        "Export", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    AppLog.Write("ERROR", "Permission error during CSV export.");
+                    MessageBox.Show("You do not have permission to save there. Pick another folder.",
+                        "Export", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                catch (SqlException)
+                {
+                    AppLog.Write("ERROR", "Database error during export.");
+                    MessageBox.Show("Could not read the students. Please try again.",
+                        "Database problem", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
             }
         }
 
